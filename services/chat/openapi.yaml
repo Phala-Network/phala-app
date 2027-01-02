@@ -1931,6 +1931,10 @@ components:
           required: [type, n, start, text]
           properties: {type: {const: passage}, n: {type: integer}, start: {type: integer, description: "Where they begin in `read.text`, in UTF-16 units."}, text: {type: string}}
         - type: object
+          description: The model is composing a document change. Show progress until the next event. Only a completed tool step can be applied.
+          required: [type]
+          properties: {type: {const: document_writing}}
+        - type: object
           description: The current call of the model ended with a step for the computer. Starts a `tool` part in the state `input-available`.
           required: [type, call_id, name, input]
           properties:
@@ -2120,6 +2124,7 @@ components:
             cursor: {type: integer, minimum: 0}
             at: {type: integer, description: The time of that event.}
             state: {type: string, enum: [open, over]}
+            writingDocument: {type: boolean, description: The last event of this open run was document_writing.}
     ModelResponse:
       type: object
       description: One call of the model, for whichever run.

@@ -23,8 +23,10 @@ export function beginRun(reply: AssistantMessage, run: { id: string; startedAt: 
 export function applyEvent(reply: AssistantMessage, { cursor, at, event }: RunEvent): AssistantMessage {
   const { run } = reply;
   if (run.state !== "open" || cursor <= run.cursor) return reply;
-  const next = { ...reply, run: { ...run, cursor, at } };
+  const next = { ...reply, run: { id: run.id, state: run.state, cursor, at } };
   switch (event.type) {
+    case "document_writing":
+      return { ...next, run: { ...next.run, writingDocument: true } };
     case "snapshot":
       return { ...next, parts: event.parts, responses: [...reply.responses.filter(({ runId }) => runId !== run.id), ...event.responses] };
     case "text": {

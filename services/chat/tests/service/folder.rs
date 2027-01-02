@@ -340,16 +340,22 @@ async fn document_steps_are_scoped_to_this_question(pool: PgPool) {
             ("document_read", "recent typing"),
             ("document_write", "saved"),
         ] {
+            let mut writing = 0;
             loop {
                 let event = stream.event().await.unwrap();
                 let hint = &event["event"];
-                if hint["type"] == "tool"
-                    || hint["parts"]
-                        .as_array()
-                        .and_then(|parts| parts.last())
-                        .is_some_and(|part| {
-                            part["name"] == name && part["state"] == "input-available"
-                        })
+                if hint["type"] == "document_writing" {
+                    assert_eq!(*hint, json!({"type": "document_writing"}));
+                    writing += 1;
+                }
+                if hint["type"] == "tool" {
+                    assert_eq!(writing, usize::from(name != "document_read"));
+                    break;
+                }
+                if hint["parts"]
+                    .as_array()
+                    .and_then(|parts| parts.last())
+                    .is_some_and(|part| part["name"] == name && part["state"] == "input-available")
                 {
                     break;
                 }

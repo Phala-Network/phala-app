@@ -309,6 +309,8 @@ pub enum Event {
         start: usize,
         text: String,
     },
+    /// The model is still writing the arguments. No input is available.
+    DocumentWriting,
     /// The model asked for this step on the computer, and its call is over.
     Tool {
         call_id: String,
@@ -854,7 +856,7 @@ impl ReplyLog {
                         Event::ToolResult { result } => {
                             result.file.as_ref().map_or(0, |file| file.name.len())
                         }
-                        Event::Unsaved { .. } | Event::Outcome { .. } => 0,
+                        Event::DocumentWriting | Event::Unsaved { .. } | Event::Outcome { .. } => 0,
                         // Never kept.
                         Event::Snapshot { .. } | Event::End { .. } => 0,
                     }
@@ -998,12 +1000,21 @@ impl ReplyLog {
             value.insert("error".into(), json!(error));
         }
         let last = self.events.back().map_or(self.started_at, |event| event.at);
-        let run = json!({
+        let mut run = json!({
             "id": self.run,
             "cursor": self.cursor() + usize::from(end.is_some()),
             "at": end.map_or(last, |(at, ..)| at),
             "state": if end.is_some() { "over" } else { "open" },
         });
+        // A device reopening the reply follows after this cursor.
+        if end.is_none()
+            && matches!(
+                self.events.back().map(|item| &item.event),
+                Some(Event::DocumentWriting)
+            )
+        {
+            run["writingDocument"] = true.into();
+        }
         value.insert("model".into(), self.model.as_str().into());
         value.insert("status".into(), status.into());
         value.insert("parts".into(), self.parts.clone().into());
@@ -1298,6 +1309,18 @@ mod tests {
         };
         wipe_event(&mut given);
         assert!(!json!(given).to_string().contains("\"a\""));
+    }
+
+    #[test]
+    fn reopening_a_document_in_progress_carries_only_the_status() {
+        let mut log = ReplyLog::new(Uuid::nil(), 0, "model".into(), None);
+        log.push(1, Event::DocumentWriting);
+        let saved: Value = serde_json::from_slice(&log.record()).unwrap();
+        assert_eq!(saved["value"]["run"]["writingDocument"], true);
+        assert_eq!(saved["value"]["parts"], json!([]));
+        let stopped: Value =
+            serde_json::from_slice(&log.final_record(2, EndState::Stopped, None)).unwrap();
+        assert!(stopped["value"]["run"].get("writingDocument").is_none());
     }
 
     #[test]

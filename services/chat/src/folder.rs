@@ -134,6 +134,13 @@ impl Folder {
         }
     }
 
+    pub fn writes_document(&self, name: &str) -> bool {
+        matches!(
+            (self.start.document, name),
+            (Some(_), DOCUMENT_CREATE) | (Some(true), EDIT | WRITE)
+        )
+    }
+
     fn can_create(&self, parts: &[Value]) -> bool {
         self.start.batches.contains(&Batch::Create)
             && parts

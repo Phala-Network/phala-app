@@ -460,6 +460,7 @@ export function Reply(props: {
   /** Whether the last words are still coming to the page. What stands below them waits, as it would be pushed down. */
   const flows = signal(false);
   const settled = () => !streaming() && !flows();
+  const writing = () => streaming() && !stopping() && props.message.run.writingDocument;
   /** The part being written now. */
   const active = (place: number) => {
     const row = shown()[place];
@@ -485,7 +486,7 @@ export function Reply(props: {
       <If when={work()}><WorkLine message={props.message} of={props.research && plannedFor(props.research.chat, props.message)?.length} cost={streaming() || !price() ? undefined : costOf(props.message, price()!)} open={workOpen()} onToggle={() => props.unfolded.toggle(props.message.id, WORK)} /></If>
       <Each of={shown().map(({ index }) => index)}>
         {(index, place) => <If when={shown()[place()]?.work} else={<Part part={shown()[place()]?.part} broken={brokenStep(index())} sources={sources()} active={active(place())} complete={props.message.status === "done"} onFlow={place() === shown().length - 1 ? flows.set : undefined} fresh={fresh(index())} lost={props.reconnecting} open={props.unfolded.has(props.message.id, index())} onToggle={() => props.unfolded.toggle(props.message.id, index())} folds={props.folds} saveFile={props.saveFile} found={props.found?.(index())} instead={instead} />}>
-          {(steps) => <Steps steps={steps()} onDocument={props.actions?.openDocument} onText={props.actions && ((page) => props.actions?.preview(readingOf(props.message.id, page)))} active={active(place())} end={endOf(steps())} lost={props.reconnecting} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
+          {(steps) => <Steps steps={steps()} writing={active(place()) && writing()} onDocument={props.actions?.openDocument} onText={props.actions && ((page) => props.actions?.preview(readingOf(props.message.id, page)))} active={active(place())} end={endOf(steps())} lost={props.reconnecting} isOpen={(index) => props.unfolded.has(props.message.id, index)} onToggle={(index) => props.unfolded.toggle(props.message.id, index)} />}
         </If>}
       </Each>
       <If when={planned()}>{(steps) => <PlanCard id={props.message.id} steps={steps()} offer={props.research!.offer!()} />}</If>
@@ -497,7 +498,8 @@ export function Reply(props: {
       <FileCards message={props.message} versionOf={props.actions && ((file) => props.actions!.fileVersion(props.message, file))} onOpen={props.actions && ((file) => props.actions!.openGiven(props.message, file))} onSave={props.saveFile && props.actions?.saveGiven}
         created={props.actions?.created(props.message)} onCreated={props.actions?.preview} />
       {/* As high as the lines that may take its place, with the mark where theirs is. The line of steps has its own. */}
-      <If when={streaming() && !stopping() && thinking() && !shown().at(-1)?.work}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
+      <If when={writing() && !shown().at(-1)?.work}><Line label={t("document.changing")} icon="document" active opens={false} onToggle={() => {}} /></If>
+      <If when={streaming() && !stopping() && !writing() && thinking() && !shown().at(-1)?.work}><View class="min-h-7 pointer-coarse:min-h-(--touch) justify-center"><WorkingMark working /></View></If>
       <If when={streaming() && !stopping() && props.reconnecting}><Note text={t("message.reconnecting")} /></If>
       <If when={stopping() && (props.reconnecting || stopsSlowly())}><Note text={t(props.reconnecting ? "message.stopsLater" : "message.stopping")} /></If>
       <If when={settled()}><ComputerNote message={props.message} known={Boolean(props.actions?.knowsComputer())} /></If>
@@ -598,7 +600,7 @@ function Again(props: { message: AssistantMessage; actions: MessageActions }) {
  * A thought, a step, or several of them in one line. It stays the same line when the next one comes, so what was
  * opened stays open, and the focus stays on it.
  */
-function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions["openDocument"]; onText?: (page: PagePart) => void; active: boolean; /** How the work ended with these, if not well. */ end?: End; /** Whether the stream is lost for now. */ lost: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
+function Steps(props: { steps: readonly ShownPart[]; writing?: boolean; onDocument?: MessageActions["openDocument"]; onText?: (page: PagePart) => void; active: boolean; /** How the work ended with these, if not well. */ end?: End; /** Whether the stream is lost for now. */ lost: boolean; /** By place among the reply's parts. */ isOpen: (index: number) => boolean; onToggle: (index: number) => void }) {
   /** Apart from those of its steps, and from `WORK`. */
   const all = () => -2 - props.steps[0]!.index;
   const tools = computed(() => props.steps.flatMap(({ part }) => part.type === "tool" ? part : []));
@@ -609,7 +611,7 @@ function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions
   const page = (place: number) => { const part = at(place); return part?.type === "page" ? part : undefined; };
   const step = (place: number) => { const part = at(place); return part?.type === "tool" ? part : undefined; };
   const thought = (place: number) => { const part = at(place); return part?.type === "reasoning" ? part : undefined; };
-  const isLast = (place: number) => props.active && place === props.steps.length - 1;
+  const isLast = (place: number) => props.active && !props.writing && place === props.steps.length - 1;
   const thinks = () => Boolean(thought(props.steps.length - 1));
   /** The only one, which opens with the line. */
   const only = () => several() ? undefined : at(0);
@@ -639,16 +641,16 @@ function Steps(props: { steps: readonly ShownPart[]; onDocument?: MessageActions
     // A file that it gave is among those below the reply.
     <If when={props.active || !(only() && step(0)?.output?.file)}>
       <View class="gap-2">
-        <Line label={label()} accessibilityLabel={pageDescription(onlyPage())} icon={icon()} active={props.active} open={!several() && documents() ? undefined : open()} opens={opens()} onToggle={toggle}>
+        <Line label={props.writing ? t("document.changing") : label()} accessibilityLabel={props.writing ? undefined : pageDescription(onlyPage())} icon={icon()} active={props.active} open={!several() && documents() ? undefined : open()} opens={opens()} onToggle={toggle}>
           <If when={pages().some(({ read }) => read?.more)}><Text class="text-xs text-muted-foreground">{t("links.shortened")}</Text></If>
-          <If when={only() && thought(0)}>{(part) => <ThoughtTime part={part()} active={props.active} />}</If>
+          <If when={props.writing ? undefined : only() && thought(0)}>{(part) => <ThoughtTime part={part()} active={props.active} />}</If>
         </Line>
         <If when={documents() && !several() ? step(0) : undefined}>{(part) => <If when={reason(part())}>{(text) => <Note text={text()} />}</If>}</If>
         <If when={open()}>
           <If when={several()} else={<>
             <If when={page(0)}>{(part) => <PageDetails part={part()} onText={props.onText} />}</If>
             <If when={documents() ? undefined : step(0)}>{(part) => <StepDetails part={part()} />}</If>
-            <If when={thought(0)}>{(part) => <ThoughtText part={part()} active={props.active} lost={props.lost} />}</If>
+            <If when={thought(0)}>{(part) => <ThoughtText part={part()} active={isLast(0)} lost={props.lost} />}</If>
           </>}>
             <Unfold class="gap-2 pl-5">
               <Each of={props.steps.map(({ index }) => index)}>

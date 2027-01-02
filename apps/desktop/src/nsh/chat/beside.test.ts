@@ -288,6 +288,28 @@ const left = async () => {
   return { ...first, kept: await first.kept, write };
 };
 
+test("a recovered document stays in the list when it saves before the first list arrives", async () => {
+  const { store, kept, storage, device } = await opened();
+  store.beside.begin("r", LETTER);
+  const pen = store.beside.shown();
+  if (!pen) throw new Error("The document did not open.");
+  pen.change(LETTER, "One");
+  await pen.save();
+  pen.change("One", "One two");
+  await pen.note();
+
+  // The chat loads, and the recovered edit can be saved even when listing documents fails.
+  const next = await opened({ documents: {} }, kept, {
+    ...storage,
+    records: async (...asked) => {
+      if (!asked[1]) throw new ChatError("network", "No list yet.");
+      return storage.records(...asked);
+    },
+  }, device);
+  expect((await store.engine.documents.list("c")).map(({ value }) => value.text)).toEqual(["One two"]);
+  expect(next.store.beside.entries().map(({ record }) => record.value.text)).toEqual(["One two"]);
+});
+
 test("a backup waits for the words that a closed window left, and says so when that takes too long", async () => {
   const { kept, storage, device } = await left();
   const { heads } = kept;

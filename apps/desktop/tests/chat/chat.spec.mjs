@@ -2919,13 +2919,13 @@ test("a document beside the chat is there after a reload and in another tab, als
   await saved(page, "Only on this device");
   await page.reload();
   const open = async (at) => {
-    const row = (await documentsOf(at)).getByRole("button", { name: "Open You said: Dear Mr. Wang one two" });
-    // After reload the recovered words appear before the row changes from local to saved.
-    await expect(row.getByText("Saved", { exact: true })).toBeVisible({ timeout: 20_000 });
-    await row.click();
+    const list = await documentsOf(at);
+    // The recovered row must open even while the last words are being saved.
+    await list.getByRole("button", { name: "Open You said: Dear Mr. Wang one two" }).click();
+    await expect(list).toBeHidden();
+    await expect(paper(at)).toHaveText("You said: Dear Mr. Wang one two");
   };
   await open(page);
-  await expect(paper(page)).toHaveText("You said: Dear Mr. Wang one two");
   await saved(page, "Saved");
   // The one without words of its own shows the newer text.
   const other = await context.newPage();

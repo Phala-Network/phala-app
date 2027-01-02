@@ -136,11 +136,19 @@ export function createRecords(storage: ChatStorage, window: string) {
   const fill = async (item: Unsent): Promise<Unsent> => ({ ...item, attachments: await Promise.all(item.attachments.map(async (part) =>
     part.type === "image" ? { ...part, dataUrl: await pictureOf(item, part) || "" } : part)) });
 
-  const put = async (item: Stored, before?: { revision: number; item: Stored }) => {
+  const put = async (item: Stored, before?: { revision: number; item: Stored }): Promise<void> => {
     const key = keyOf(item.id);
     for (const part of images(item)) {
-      const data = !images(before?.item).some(({ id }) => id === part.id) && await pictureOf(item, part);
-      if (data) await storage.writeBlob(key, part.id, data);
+      try {
+        const data = !images(before?.item).some(({ id }) => id === part.id) && await pictureOf(item, part);
+        if (data) await storage.writeBlob(key, part.id, data);
+      } catch (error) {
+        // What it took this picture in with stays until the next try. The words written since do not wait for that.
+        const behind = item.replaces?.filter(({ id, files }) => known.has(id) && files.includes(part.id)) ?? [];
+        const rest = { ...behind.reduce(withoutTaken, item), replaces: item.replaces?.filter((one) => !behind.includes(one)) };
+        if (behind.length && (rest.text.trim() || rest.attachments.length)) await put(rest, before);
+        throw error;
+      }
     }
     // One that is written again after its removal does not count from 1 again, or a page that knows the one before could follow it.
     const revision = before ? before.revision + 1 : Date.now();

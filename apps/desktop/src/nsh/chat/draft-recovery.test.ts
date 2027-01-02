@@ -32,6 +32,24 @@ test("a replacement noted by an older version still removes what it took in", as
   expect((await disk.heads()).map(({ chat }) => chat)).toEqual(["item-b"]);
 });
 
+test("words are kept when the picture of the draft they were added to cannot be read", async () => {
+  const disk = memoryStorage();
+  const old: Unsent = { id: "a", state: "draft", place: "chat", order: 1, text: "old", attachments: [{ type: "image", id: "p", name: "p", dataUrl: "picture" }] };
+  await createRecords(disk, "closed").save(old.id, old);
+  let fails = true;
+  const records = createRecords({ ...disk, readBlob: async (chat, id) => { if (fails) throw new Error("Busy"); return disk.readBlob(chat, id); } }, "open");
+  const [left] = (await records.left("closed")).messages;
+  if (!left) throw new Error("Nothing was left");
+  const joined: Unsent = { ...left, id: "b", text: "old\n\nnew", replaces: [takenOf(left)] };
+  const texts = async () => (await disk.heads()).map(({ data }) => decode<Unsent>(data).text).sort();
+  await expect(records.save(joined.id, joined)).rejects.toThrow("Busy");
+  expect(await texts()).toEqual(["new", "old"]);
+  fails = false;
+  expect(await records.save(joined.id, joined)).toBe(true);
+  expect(await texts()).toEqual(["old\n\nnew"]);
+  expect(await disk.readBlob("item-b", "p")).toBe("picture");
+});
+
 async function simulate(options: SimulationOptions) {
   const app = await open("./draft-recovery.ts", { clock: { time: 1_700_000_000_000 }, storage: { options: JSON.stringify(options) } });
   await app.waitUntil(() => Boolean(app.storage().result), { timeout: 120_000 });

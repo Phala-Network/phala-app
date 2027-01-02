@@ -39,7 +39,6 @@
   "dependencies": {
     "@lobehub/icons-static-svg": "^1.107.0",
     "@mermaid-js/tiny": "12.4.1",
-    "@quirekit/math-omml": "0.5.3",
     "ipaddr.js": "^2.5.0",
     "katex": "0.19.6",
     "pdfjs-dist": "6.5.438",

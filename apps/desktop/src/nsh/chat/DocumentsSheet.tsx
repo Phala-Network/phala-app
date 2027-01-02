@@ -6,26 +6,24 @@ import { notify } from "../ui/Notifications";
 import { documentFile, documentTitle, type Entry } from "./beside";
 import { copyDocument } from "./clipboard";
 import { MORE } from "./ConversationMenu";
+import { toDocx } from "./documents/docx";
 import type { DeletedDocument } from "./engine/records";
 import { RevisionConflict } from "./engine/storage";
 import type { StoredDocument } from "./engine/stored";
 import { ChatError } from "./engine/types";
 import { t } from "./i18n";
 import { readMarkdown } from "./markdown-document";
-import { part } from "./part";
 import { savedText } from "./preview/DocumentEditor";
 import { type SaveFile, savedName } from "./save-file";
 import type { ChatStore } from "./store";
 import { Trouble } from "./Trouble";
-
-const wordFile = part(() => import("./documents/docx"));
 
 /** The two kinds of file that it can be saved as. */
 export function saveActions(saveFile: SaveFile, value: () => StoredDocument): ActionSection["actions"] {
   const save = async (word: boolean) => {
     const now = value();
     try {
-      await saveFile(savedName(documentFile(now, word ? "docx" : "md")), word ? (await wordFile()).toDocx(readMarkdown(now.text)) : now.text);
+      await saveFile(savedName(documentFile(now, word ? "docx" : "md")), word ? toDocx(readMarkdown(now.text)) : now.text);
     } catch {
       notify(t("export.failed"), "danger");
     }

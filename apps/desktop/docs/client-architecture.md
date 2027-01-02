@@ -103,8 +103,7 @@ once per backend version.
   draft directly. Only the last change to each draft appears.
   - The editor keeps inline and display equations as NSH atoms with their original
     Markdown and uses the reply renderer. A document that cannot round-trip still
-    opens as Markdown. Word export loads QuireKit on demand for native equations
-    and keeps TeX when conversion would lose information.
+    opens as Markdown. Word exports keep the TeX text of each formula.
   - Without `documents`, the editor, draft writer and rewrite requests stay out.
     Every Chat app still understands, syncs, imports and backs up those records,
     including drafts left by an earlier package on the device.

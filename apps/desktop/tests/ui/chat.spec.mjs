@@ -3293,8 +3293,8 @@ test("a document keeps its formulas through typing, Undo and download", async ({
   const word = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "Save as Word (.docx)" }).click();
   const xml = unzip(await readFile(await (await word).path()))["word/document.xml"];
-  expect(xml).toContain("<m:oMathPara");
-  expect(xml).toContain("<m:f>");
+  expect(xml).toContain("ax^2 + bx + c = 0");
+  expect(xml).toContain("x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}");
   expect(xml).not.toContain("xxxx");
 });
 

@@ -13,7 +13,7 @@ const nsh = process.env.NSH_BIN || "nsh";
 /** Whatever is neither shared nor chat belongs to the proxy, so a new file counts until it is listed here. */
 const SHARED = [/^src\/nsh\/(ui\/|theme\.json$|(count-text|device-choice|download|language)\.ts$)/, /^src\/nsh\/assets\/service-/, /^src\/shared\/(contracts(\.generated)?|lib\/intl)\.ts$/, /^node_modules\/@lobehub\/icons-static-svg\//, /^src\/phone\//];
 const featureOf = (module) => SHARED.some((shared) => shared.test(module)) ? undefined
-  : /^src\/nsh\/chat\/(beside|DocumentsSheet|engine\/(documents|rewrite)|preview\/(DocumentEditor|writing|WritingMath)|documents\/docx)\.tsx?$/.test(module) || module.startsWith("node_modules/@quirekit/") ? "documents"
+  : /^src\/nsh\/chat\/(beside|DocumentsSheet|engine\/(documents|rewrite)|preview\/(DocumentEditor|writing|WritingMath)|documents\/docx)\.tsx?$/.test(module) ? "documents"
   : /^src\/nsh\/chat\/(Folder(Place|Settings)|folder-choice|engine\/folder-(read|text)|package\/with-folder-(read|ui))\.tsx?$/.test(module) ? "folder-read"
   : module === "src/nsh/chat/engine/document-writes.ts" ? "document-writes"
   : /^src\/nsh\/chat\/(FolderQuestion|FolderMode|created-files|engine\/folder-create|package\/with-folder-create(-ui)?)\.tsx?$/.test(module) ? "folder-create"

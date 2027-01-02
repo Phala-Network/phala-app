@@ -86,6 +86,7 @@ enum Action {
     Begin {
         chat: String,
         run: String,
+        folders: Option<Vec<String>>,
     },
     Resume {
         chat: String,
@@ -200,6 +201,32 @@ impl Permissions {
             .collect()
     }
 
+    /// Preserve the selection and order at Send even when a queued question
+    /// starts after the user attached more folders.
+    fn for_turn(&self, chat: &str, folders: Option<&[String]>) -> io::Result<Vec<&Grant>> {
+        let attached = self.selected(chat);
+        let Some(ids) = folders else {
+            return Ok(attached);
+        };
+        if ids.is_empty() || ids.len() > attached.len() {
+            return Err(denied());
+        }
+        let mut selected = Vec::with_capacity(ids.len());
+        for (index, id) in ids.iter().enumerate() {
+            if ids[..index].contains(id) {
+                return Err(denied());
+            }
+            selected.push(
+                attached
+                    .iter()
+                    .copied()
+                    .find(|g| &g.id == id)
+                    .ok_or_else(denied)?,
+            );
+        }
+        Ok(selected)
+    }
+
     fn grant(&self, run: &str, folder: usize, until: u64) -> io::Result<&Grant> {
         let run = self.runs.get(run).ok_or_else(denied)?;
         let id = run.grants.get(folder).ok_or_else(denied)?;
@@ -292,8 +319,8 @@ impl Permissions {
                     self.grants.retain(|g| g.id != id);
                 }
             }
-            Action::Begin { chat, run } => {
-                let selected = self.selected(&chat);
+            Action::Begin { chat, run, folders } => {
+                let selected = self.for_turn(&chat, folders.as_deref())?;
                 if selected.is_empty() {
                     return Ok(Value::Null);
                 }

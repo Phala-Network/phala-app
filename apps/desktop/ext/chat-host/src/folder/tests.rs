@@ -126,6 +126,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
         .unwrap();
     let id = picked["id"].as_str().unwrap().to_owned();
     let begin = |chat: &str| Action::Begin {
+        folders: None,
         chat: chat.into(),
         run: "r".into(),
     };
@@ -252,6 +253,7 @@ fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
                 &mut handles,
                 "a",
                 Action::Begin {
+                    folders: None,
                     run: run.into(),
                     chat: "one".into(),
                 },
@@ -322,6 +324,7 @@ fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
     for chat in ["one", "two"] {
         store
             .control(Action::Begin {
+                folders: None,
                 chat: chat.into(),
                 run: chat.into(),
             })
@@ -467,6 +470,7 @@ fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
         id
     };
     let begin = |run: &str| Action::Begin {
+        folders: None,
         chat: "one".into(),
         run: run.into(),
     };
@@ -518,4 +522,59 @@ fn junctions_hard_links_and_alternate_streams_are_not_documents() {
     ] {
         assert!(root.read(path, || {}).is_err(), "{path}");
     }
+}
+
+#[test]
+fn begin_preserves_the_ordered_folders_at_send_and_cannot_broaden_on_retry() {
+    let top = tempfile::tempdir().unwrap();
+    let values = sealed(top.path());
+    let handles = Mutex::new(Handles::default());
+    let store = Store {
+        account: "a",
+        values: &values,
+        handles: &handles,
+    };
+    let attach = |name: &str, chat: &str| {
+        let path = top.path().join(name);
+        fs::create_dir(&path).unwrap();
+        let picked = handles.lock().unwrap().choose("a".into(), path).unwrap();
+        let id = picked["id"].as_str().unwrap().to_owned();
+        store
+            .control(Action::Allow {
+                id: id.clone(),
+                chat: chat.into(),
+            })
+            .unwrap();
+        id
+    };
+    let a = attach("a", "chat");
+    let b = attach("b", "chat");
+    let extra = attach("later", "chat");
+    let other = attach("other", "elsewhere");
+    let begin = |run: &str, folders: Vec<&str>| {
+        let action = serde_json::from_value(
+            json!({"action":"begin","chat":"chat","run":run,"folders":folders}),
+        )
+        .unwrap();
+        store.control(action)
+    };
+    for ids in [vec![], vec![&a, &a], vec![&a, &other]] {
+        assert!(begin("bad", ids.into_iter().map(String::as_str).collect()).is_err());
+    }
+    let first = begin("r", vec![&b, &a]).unwrap();
+    assert_eq!(first["names"], json!(["b", "a"]));
+    assert_eq!(begin("r", vec![&b, &a]).unwrap(), first);
+    assert!(begin("r", vec![&a, &b]).is_err());
+    assert!(begin("r", vec![&b, &a, &extra]).is_err());
+    let saved = Permissions::load(&values, "chat folders.a").unwrap();
+    assert_eq!(saved.grant("r", 0, 4_000_000_000_000).unwrap().id, b);
+    assert!(saved.grant("r", 2, 4_000_000_000_000).is_err());
+    assert!(!handles.lock().unwrap().open.contains_key(&extra));
+    store
+        .control(Action::Remove {
+            id: a.clone(),
+            chat: Some("chat".into()),
+        })
+        .unwrap();
+    assert!(begin("later", vec![&b, &a]).is_err());
 }

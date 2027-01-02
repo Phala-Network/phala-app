@@ -365,7 +365,7 @@ paths:
                 type: object
                 properties:
                   reasoning: {type: object, description: "A run takes `RunStart.reasoning`. It has no members yet."}
-                  documents: {type: object, description: "The client may offer document editing beside a chat. Enable only after updating clients."}
+                  documents: {type: object, description: "The client enforces document editing because sealed records hide their type from the service. Enable only after updating clients."}
                   limit:
                     type: object
                     description: The most that `RunStart.limit` may ask for.

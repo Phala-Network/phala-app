@@ -163,7 +163,7 @@ export function createDocuments(service: ReturnType<typeof documentRecords>, dev
       full.set(false);
       for (;;) {
         await note();
-        if (lifetime.aborted || !dirty() || deleted()) return;
+        if (lifetime.aborted || !dirty() || deleted() || !service.writable()) return;
         const sent = current();
         const { chat, value } = sent;
         let revision = sent.revision + 1;

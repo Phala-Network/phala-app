@@ -27,6 +27,8 @@ interface EngineOptions extends Pick<RunsOptions, "device" | "onReply" | "awaite
   account: string;
   /** The addresses in a text that models may have opened, now that the user sends it. */
   linksToOpen?: (text: string) => readonly string[];
+  /** Whether this service currently offers document editing. */
+  editsDocuments?: () => boolean;
   /** Whether this model can do a research now. */
   researches?: (model: string) => boolean;
   /** Called with each new state; states are never changed in place. */
@@ -724,7 +726,7 @@ export function createChatEngine(options: EngineOptions) {
 
     /** Whether what was deleted can be brought back at all: only the service keeps it. */
     keepsRemoved: Boolean(storage.removed),
-    documents: documentRecords(storage),
+    documents: documentRecords(storage, options.editsDocuments ?? (() => false)),
     /** Has a model write one passage of a document anew. */
     rewrite: asking.rewrite,
 

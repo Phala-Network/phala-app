@@ -1339,7 +1339,9 @@ test("what is deleted without a connection stays away and is deleted later, unle
   await page.getByRole("button", { name: "Delete now" }).click();
   await expect(page.getByRole("button", { name: "Delete Gone" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete Binned" })).toBeVisible();
-  await page.getByRole("button", { name: "Restore Back" }).click();
+  const restore = page.getByRole("button", { name: "Restore Back" });
+  await restore.click();
+  await expect(restore).toHaveCount(0);
 
   await page.reload();
   await expect(page.getByText("The service could not be reached").first()).toBeVisible();

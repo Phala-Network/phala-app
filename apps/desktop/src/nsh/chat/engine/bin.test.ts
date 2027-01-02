@@ -56,6 +56,23 @@ test("a chat in the bin comes back whole on any device, and is really gone after
   expect(other.find("one")).toBe(undefined);
 });
 
+test("a chat stays in the bin until a reload will find it restored", async () => {
+  const { storage, start } = await saved();
+  await storage.bin("one");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const { engine, find } = await start({ ...storage, restore: async (id) => {
+    await held;
+    await storage.restore(id);
+  } });
+  const restoring = engine.restore("one");
+  expect(find("one")!.binnedUntil).toBe(31 * DAY);
+  release();
+  expect(await restoring).toBe("restored");
+  expect(find("one")!.binnedUntil).toBe(undefined);
+  expect((await start()).find("one")!.binnedUntil).toBe(undefined);
+});
+
 test("who puts a chat into the bin learns whether it is there", async () => {
   const { storage, start } = await saved();
   const { engine, find } = await start({ ...storage, bin: async (chat) => {

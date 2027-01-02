@@ -22,6 +22,11 @@ async function start(platform: "macos" | "windows", storage?: Record<string, str
   return app;
 }
 
+async function openExample(app: App) {
+  await app.waitFor("text:The quadratic formula", { timeout: 20_000 });
+  await app.press("text:The quadratic formula");
+}
+
 const inSettings = (app: App) => app.waitUntil(() => app.windowIds().includes("settings"));
 
 test("on a Mac the settings are a window beside the open chat, and what changes there shows in both", async () => {
@@ -68,7 +73,7 @@ test("a dialog of the settings shows in their window once, and goes with it", as
 test("the question before signing out shows in the window that asked, once, and goes with it", async () => {
   const app = await start("macos");
   // With an active link there is something to tick, which the system's alert cannot hold.
-  await app.press("text:The quadratic formula");
+  await openExample(app);
   await app.press("role:button[Share…]");
   await app.press("role:button[Create link]");
   await app.waitFor("text:The link is ready.");
@@ -102,7 +107,7 @@ test("every sheet opens from the settings of Chat, in their window, and stays un
     const choose = (item: string) => system ? app.chooseMenuItem(item) : app.press(`text:${item}`);
     app.onDialog(() => "Make a new code");
     // The lists open only with something in them.
-    await app.press("text:The quadratic formula");
+    await openExample(app);
     await app.press("role:button[Share…]");
     await app.press("role:button[Create link]");
     await app.waitFor("text:The link is ready.");
@@ -195,7 +200,7 @@ test("links that could not be turned off are told of also after the question or 
     const app = await start(platform);
     const system = platform === "macos";
     app.onDialog(({ buttons }) => buttons.at(-1)!);
-    await app.press("text:The quadratic formula");
+    await openExample(app);
     await app.press("role:button[Share…]");
     await app.press("role:button[Create link]");
     await app.waitFor("text:The link is ready.");
@@ -219,7 +224,7 @@ test("links that could not be turned off are told of also after the question or 
     if (system) await app.window("settings").pressClose();
     else {
       await app.keyboard.press("Escape");
-      await app.press("text:The quadratic formula");
+      await openExample(app);
     }
     await app.waitFor(`text:/^${told}/`);
     expect([platform, part, app.windowIds(), app.count("role:dialog")]).toEqual([platform, part, ["main"], 0]);
@@ -243,7 +248,7 @@ test("links that could not be turned off are told of also after the question or 
 test("trying again to sign out with the links waits for the chats to be unlocked, and asks nothing about another account", async () => {
   const app = await start("macos");
   const demo = async (state: string) => { await app.press("role:button[Demo]"); await app.press(`text:${state}`); };
-  await app.press("text:The quadratic formula");
+  await openExample(app);
   await app.press("role:button[Share…]");
   await app.press("role:button[Create link]");
   await app.waitFor("text:The link is ready.");

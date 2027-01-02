@@ -290,7 +290,7 @@ export function createRuns(options: RunsOptions) {
           // A research has none: pages of strangers would steer it, and queries could carry its files out.
           // Neither has a reply that goes on after it used the web: the service would not let it, and its files need not leave.
           const usedWeb = before.parts.some(({ type }) => type === "search" || type === "page");
-          const mayCompute = !turn.document?.open && !turn.folder && !turn.compaction && !turn.plan && !turn.research && !usedWeb;
+          const mayCompute = !turn.folder && !turn.compaction && !turn.plan && !turn.research && !usedWeb;
           const computerKnown = mayCompute && awaitComputer(id, turn.model, attempt.signal);
           if (computerKnown) await computerKnown;
           if (signal.aborted) return;

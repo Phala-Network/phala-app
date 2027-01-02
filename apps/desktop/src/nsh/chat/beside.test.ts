@@ -359,3 +359,13 @@ test("regenerating a reply and editing its question keep the document bound at S
   await settle();
   expect(turns.map((turn) => turn.document?.open)).toEqual([true, true, true]);
 });
+
+test("opening a document keeps the enabled cloud computer available on the same question", async () => {
+  const storage = { ...memoryStorage(), sendRunFile: async () => {} };
+  const { store, turns, ask } = await opened({ documents: { write: true }, workspace: { maxFileBytes: 1000, maxFiles: 2 } }, undefined, storage);
+  await store.engine.makeComputer();
+  store.beside.begin("r", LETTER);
+  await ask("Calculate and update");
+  const sent = turns.at(-1);
+  expect([sent?.document?.open, sent?.computer?.files.length]).toEqual([true, 1]);
+});

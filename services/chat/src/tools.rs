@@ -181,7 +181,8 @@ impl Tools {
                 })
         });
         let mut left = self.all().filter(|tool| match tool {
-            Tool::Folder | Tool::Document => !computer,
+            Tool::Folder => !computer,
+            Tool::Document => true,
             Tool::Web(_) => !computer,
             Tool::Computer { .. } => !web,
         });

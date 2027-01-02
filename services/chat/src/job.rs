@@ -284,16 +284,12 @@ impl Job {
             let folder = tools
                 .all()
                 .find(|tool| matches!(tool, Tool::Folder | Tool::Document));
-            self.tools = if matches!(tool, Tool::Folder | Tool::Document) {
-                Tools::new(
-                    tools.all().find_map(|t| match t {
-                        Tool::Web(web) => Some(web),
-                        _ => None,
-                    }),
-                    folder,
-                )
-            } else {
-                Some(tool.into())
+            self.tools = match tool {
+                Tool::Folder | Tool::Document => Some(tools),
+                Tool::Computer { .. } if folder == Some(Tool::Document) => {
+                    Some(Tools::with_document(Some(tool.into())))
+                }
+                _ => Some(tool.into()),
             };
             let step = match (tool, &mut *workspace) {
                 (Tool::Folder | Tool::Document, _) => {

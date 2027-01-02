@@ -49,16 +49,23 @@ impl Input {
         if changed.starts_with('\u{feff}') || changed == text {
             return Err("Keep the byte order mark and supply different text.");
         }
-        if self.path.to_ascii_lowercase().ends_with(".csv")
-            && changed
-                .split([',', ';', '|', '\t', '\r', '\n'])
-                .any(|cell| {
-                    let cell =
-                        cell.trim_matches(|c| c == '"' || c == ' ' || destination::invisible(c));
-                    create::csv_cell(cell) != cell
-                })
-        {
-            return Err("CSV could contain a spreadsheet formula. Use literal values.");
+        if self.path.to_ascii_lowercase().ends_with(".csv") {
+            // Include both boundary cells, since deleting a separator can expose a formula.
+            let separators = [',', ';', '|', '\t', '\r', '\n'];
+            let start = text[..at].rfind(separators).map_or(0, |i| i + 1);
+            let tail = &text[at + old.len()..];
+            let end = at + tail.find(separators).unwrap_or(tail.len());
+            let mut prior = text[start..end + old.len()].split(separators);
+            for cell in changed[start..end + new.len()].split(separators) {
+                if prior.next() == Some(cell) {
+                    continue;
+                }
+                let value =
+                    cell.trim_matches(|c| c == '"' || c == ' ' || destination::invisible(c));
+                if create::csv_cell(value) != value {
+                    return Err("CSV could contain a spreadsheet formula. Use literal values.");
+                }
+            }
         }
         let result = format!("{}{changed}", &original[..original.len() - text.len()]);
         if result.len() as u64 > MAX_BYTES {
@@ -194,6 +201,23 @@ fn changed(step: &str) -> Value {
 }
 
 impl Store<'_> {
+    pub(super) fn snapshot(&self, entry: &Entry, intended: bool) -> io::Result<String> {
+        if entry.kind != journal::Kind::Changed {
+            return Err(denied());
+        }
+        let key = &entry.keys()[usize::from(intended)];
+        let Opened::Ready {
+            mut items,
+            unreadable: 0,
+        } = self
+            .values
+            .open_selected(&format!("chat folders.{}", self.account), Some(key))?
+        else {
+            return Err(denied());
+        };
+        items.pop().map(|(_, body)| body).ok_or_else(denied)
+    }
+
     pub fn edit(
         &self,
         run: &str,
@@ -244,6 +268,12 @@ impl Store<'_> {
                 p.runs[run].token(),
             ))
         })?;
+        if grant.scope != Scope::Change {
+            return Ok(refused(
+                step,
+                "Ask for permission to change files in this folder.",
+            ));
+        }
         let inaccessible = || {
             refused(
                 step,
@@ -287,7 +317,9 @@ impl Store<'_> {
             hash: hash(after.as_bytes()),
             temporary: Uuid::new_v4().to_string(),
             identity: Some(id),
-            change: Some([before, after]),
+            kind: journal::Kind::Changed,
+            previous: hash(before.as_bytes()),
+            size: (before.len() + after.len()) as u64,
             result: None,
             undone: false,
             uncertain: false,
@@ -311,6 +343,27 @@ impl Store<'_> {
             if p.journal.entries.iter().filter(|e| e.run == run).count() >= 32 {
                 return Ok(Some(refused(step, "Folder step limit reached.")));
             }
+            if p.journal.reserved(&entry.identity, None) {
+                return Ok(Some(refused(step, "This file is waiting for recovery.")));
+            }
+            let used: u64 = p
+                .journal
+                .entries
+                .iter()
+                .filter(|e| e.chat == chat)
+                .map(|e| e.size)
+                .sum();
+            if used + entry.size > 64 * 1024 * 1024 {
+                return Ok(Some(refused(
+                    step,
+                    "This chat has reached its 64 MiB backup limit.",
+                )));
+            }
+            for (key, body) in entry.keys().into_iter().zip([&before, &after]) {
+                self.values
+                    .set(&format!("chat folders.{}", self.account), &key, body)?;
+            }
+            checkpoint("copies");
             p.journal.entries.push(entry.clone());
             Ok(None)
         })? {
@@ -318,7 +371,7 @@ impl Store<'_> {
         }
         checkpoint("edit-intent");
         before_compare();
-        let [from, to] = entry.change.as_ref().ok_or_else(denied)?;
+        let (from, to) = (before, after);
         // A foreign save before we started cannot be a partial write of ours,
         // even when its first bytes happen to be the requested replacement.
         let answer = if self.with(false, |_, p| check(p)).is_err()
@@ -338,59 +391,73 @@ impl Store<'_> {
         Ok(answer)
     }
 
-    /// The text from before a change that could not be verified. It comes
-    /// from the sealed journal and opens no file.
-    pub fn backup(&self, chat: &str, run: &str, step: &str) -> io::Result<Vec<u8>> {
+    pub fn original(
+        &self,
+        chat: &str,
+        run: &str,
+        step: &str,
+        context: bool,
+    ) -> io::Result<Vec<u8>> {
         self.with(false, |_, p| {
-            let entry = p.journal.find(run, step).filter(|e| e.chat == chat);
-            match entry {
-                Some(Entry {
-                    uncertain: true,
-                    change: Some([before, _]),
-                    ..
-                }) => Ok(before.clone().into_bytes()),
-                _ => Err(denied()),
-            }
+            let e = p
+                .journal
+                .find(run, step)
+                .filter(|e| {
+                    e.chat == chat
+                        && if context {
+                            !e.undone
+                                && !e.uncertain
+                                && e.result.as_ref().is_some_and(|r| r["error"].is_null())
+                                && p.selected(chat).iter().any(|g| g.id == e.grant)
+                        } else {
+                            e.uncertain
+                        }
+                })
+                .ok_or_else(denied)?;
+            Ok(self.snapshot(e, false)?.into_bytes())
         })
     }
 
     pub fn reconcile(&self, mut entry: Entry, grant: Option<Grant>) -> io::Result<Value> {
-        let recover = || -> io::Result<Value> {
-            let grant = grant.as_ref().ok_or_else(denied)?;
-            let id = entry.identity.clone().ok_or_else(denied)?;
-            let queue = queue(id.clone())?;
-            let _turn = queue.lock().map_err(|_| denied())?;
-            let mut file = Open::new(grant, &entry.path, id, true)?;
-            let [from, to] = entry.change.as_ref().ok_or_else(denied)?;
-            let actual = file.bytes()?;
-            if actual == to.as_bytes() {
-                file.file.sync_all()?;
-                return Ok(changed(&entry.step));
-            }
-            if actual != from.as_bytes() {
-                if !partial(&actual, from.as_bytes(), to.as_bytes()) {
-                    return Err(denied());
+        let grant = grant.as_ref().ok_or_else(denied)?;
+        let id = entry.identity.clone().ok_or_else(denied)?;
+        let queue = queue(id.clone())?;
+        let _turn = queue.lock().map_err(|_| denied())?;
+        let mut file = Open::new(grant, &entry.path, id, true)?;
+        let actual = file.bytes()?;
+        let result = if hash(&actual) == entry.hash {
+            file.file.sync_all()?;
+            changed(&entry.step)
+        } else {
+            let from = self.snapshot(&entry, false)?;
+            if actual == from.as_bytes()
+                || partial(
+                    &actual,
+                    from.as_bytes(),
+                    self.snapshot(&entry, true)?.as_bytes(),
+                )
+            {
+                if actual != from.as_bytes() {
+                    self.with(false, |_, p| {
+                        p.selected(&entry.chat)
+                            .contains(&grant)
+                            .then_some(())
+                            .ok_or_else(denied)
+                    })?;
+                    file.publish(&actual, from.as_bytes())?;
                 }
-                self.with(false, |_, p| {
-                    p.selected(&entry.chat)
-                        .contains(&grant)
-                        .then_some(())
-                        .ok_or_else(denied)
-                })?;
-                file.publish(&actual, from.as_bytes())?;
+                refused(
+                    &entry.step,
+                    "Interrupted. Original file intact. Check available space and read again.",
+                )
+            } else {
+                entry.uncertain = true;
+                refused(
+                    &entry.step,
+                    "Could not verify this change. Backup kept. Check the file.",
+                )
             }
-            Ok(refused(
-                &entry.step,
-                "Interrupted. Original file intact. Check available space and read again.",
-            ))
         };
-        let result = recover().unwrap_or_else(|_| {
-            entry.uncertain = true;
-            refused(
-                &entry.step,
-                "Could not verify this change. Backup kept. Check the file.",
-            )
-        });
         entry.result = Some(result.clone());
         self.note(&entry)?;
         Ok(result)

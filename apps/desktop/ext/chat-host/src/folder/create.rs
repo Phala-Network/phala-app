@@ -243,7 +243,7 @@ impl Store<'_> {
         let Some((mut entry, grant)) = pending else {
             return Ok(reply.unwrap_or_default());
         };
-        if entry.change.is_some() {
+        if entry.kind == journal::Kind::Changed {
             #[cfg(feature = "folder-edit")]
             return self.reconcile(entry, grant);
             #[cfg(not(feature = "folder-edit"))]
@@ -315,6 +315,12 @@ impl Store<'_> {
         let (grant, token) = self.with(false, |_, p| {
             Ok((p.grant(run, folder, until)?.clone(), p.runs[run].token()))
         })?;
+        if grant.scope < Scope::Create {
+            return Ok(refused(
+                step,
+                "Ask for permission to create files in this folder.",
+            ));
+        }
         let Ok(resolved) = std::fs::canonicalize(&grant.path) else {
             return Ok(refused(step, "Could not open this folder."));
         };
@@ -329,7 +335,9 @@ impl Store<'_> {
             return Ok(refused(step, destination::REFUSAL));
         }
         let mut entry = Entry {
-            change: None,
+            kind: journal::Kind::Made,
+            size: 0,
+            previous: String::new(),
             undone: false,
             uncertain: false,
             at: SystemTime::now(),
@@ -346,7 +354,8 @@ impl Store<'_> {
         let grant_chat = entry.chat.clone();
         let check = |p: &mut Permissions| {
             let current = p.grant(run, folder, until)?;
-            if current.id != grant.id
+            if current.scope < Scope::Create
+                || current.id != grant.id
                 || current.path != grant.path
                 || p.runs[run].token() != token
                 || !p.runs[run].create
@@ -370,7 +379,8 @@ impl Store<'_> {
             }
             if attempts
                 .filter(|e| {
-                    e.change.is_none() && e.result.as_ref().is_none_or(|r| r["error"].is_null())
+                    e.kind == journal::Kind::Made
+                        && e.result.as_ref().is_none_or(|r| r["error"].is_null())
                 })
                 .count()
                 >= MAX_FILES
@@ -425,7 +435,7 @@ impl Entry {
     fn verify_locked(&self, root: &Root) -> io::Result<Vec<u8>> {
         let (dir, name, meta) = root.file(&self.path)?;
         if self.identity.as_ref() != Some(&identity(&meta))
-            || (self.change.is_none() && meta.len() > BYTES as u64)
+            || (self.kind == journal::Kind::Made && meta.len() > BYTES as u64)
         {
             return Err(denied());
         }

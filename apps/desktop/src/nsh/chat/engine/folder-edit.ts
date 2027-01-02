@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import type { ComposerDraft, createUnsent } from "../unsent";
 import { joinDrafts } from "./drafts";
 import type { ChatEngine, Draft } from "./engine";
+import { hiddenIn } from "./hidden";
 import type { NativeFolders } from "./folder-read";
 import { activePath, attachmentsOf, textOf } from "./tree";
 import { ChatError, type Message, type ToolPart } from "./types";
@@ -42,7 +43,7 @@ interface Pending {
 function proposal({ folder, path, before, after }: Record<string, unknown>) {
   if (typeof folder !== "number" || !Number.isSafeInteger(folder) || folder < 0 || typeof path !== "string" ||
     !/\.(md|txt|csv)$/i.test(path) || typeof before !== "string" || !before || typeof after !== "string") return;
-  return { folder, path, before, after };
+  return { folder, path, before, after, beforeInvisible: hiddenIn(before), afterInvisible: hiddenIn(after) };
 }
 
 /** As many lines show on each side as in a unified diff. */
@@ -79,9 +80,13 @@ const unavailable = () => new ChatError("folderUnavailable", "Rewind is unavaila
 
 export function createEditor(account: string, host: NativeFolders, enabled: () => boolean) {
   const pending = signal<ReadonlySet<string>>(new Set());
+  type Backup = { path: string; run: string; step: string };
+  const review = signal<ReadonlyMap<string, readonly Backup[]>>(new Map());
+  const waiting = signal<ReadonlyMap<string, readonly string[]>>(new Map());
   const outcomes = signal<ReadonlyMap<string, Outcome>>(new Map());
   const starting = signal(true);
   const blocked = (chat: string) => starting() || pending().has(chat);
+  let retry: ((refresh: boolean) => Promise<void>) | undefined;
   const attach = (engine: Engine, box: Composer, lifetime: AbortSignal) => {
     const control = async <T>(action: string, args: object = {}): Promise<T> => {
       lifetime.throwIfAborted();
@@ -115,6 +120,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       if (record.phase === "prepare" || record.phase === "files") record = await advance("files");
       if (record.phase === "chat") {
+        if (record.skipped.length) await status();
         await engine.refresh(chat);
         await engine.checkpoint(chat, data.parent);
         record = await advance("draft");
@@ -150,21 +156,37 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         throw error;
       }
     };
+    const status = async () => {
+      const { rewinds, review: copies, waiting: drives } = await control<{
+        rewinds: Record<string, Pending>; review: Record<string, Backup[]>; waiting: Record<string, string[]>;
+      }>("recovery");
+      review.set(new Map(Object.entries(copies ?? {})));
+      waiting.set(new Map(Object.entries(drives ?? {})));
+      return rewinds;
+    };
+    const dismiss = async (chat: string, run: string, step: string) => {
+      await control("dismissBackup", { chat, run, step });
+      await status();
+    };
     /** Goes on with one that could not be finished. */
     const again = async (chat: string) => {
       if (outcomes().get(chat) !== "stopped") return;
       note(chat);
       try {
-        const record = (await control<{ rewinds: Record<string, Pending> }>("recovery")).rewinds[chat];
+        const record = (await status())[chat];
         if (record) await finish(chat, record);
         else release(chat);
       } catch {
         if (pending().has(chat)) note(chat, "stopped");
       }
     };
+    retry = async (refresh) => {
+      if (refresh || waiting().size) await status();
+      for (const chat of pending()) await again(chat);
+    };
     const recover = async () => {
       try {
-        const { rewinds } = await control<{ rewinds: Record<string, Pending> }>("recovery");
+        const rewinds = await status();
         pending.set(new Set(Object.keys(rewinds)));
         starting.set(false);
         // How each ended stands in its chat.
@@ -200,7 +222,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
     };
     const rewind = async (chat: string, messageId: string) => {
       const current = find(chat);
-      if (!enabled() || blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
+      if (blocked(chat) || !current || current.temporary || current.binnedUntil || current.body || current.behind ||
         current.state === undefined || box.waiting(chat) || current.messages.some((m) => m.role === "assistant" && m.status === "streaming")) throw unavailable();
       const { message, runs } = from(chat, messageId);
       pending.update((all) => new Set(all).add(chat));
@@ -209,7 +231,7 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
         await engine.saved();
         await box.flush();
         const draft = box.draft(chat);
-        if (!enabled() || !box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
+        if (!box.lasting() || draft.reading.length || draft.goesTo) throw unavailable();
         const data: Point = {
           revision: current.state, parent: message.parentId, draft: draftOf(draft),
           message: { id: message.id, text: textOf(message), attachments: attachmentsOf(message) },
@@ -222,11 +244,11 @@ export function createEditor(account: string, host: NativeFolders, enabled: () =
       }
       return finish(chat, record);
     };
-    return { look, rewind, recover, again, pending, outcomes, forget: (chat: string) => note(chat), enabled };
+    return { look, rewind, recover, again, pending, outcomes, waiting, review, dismiss, forget: (chat: string) => note(chat), enabled };
   };
   /** The text from before a change that could not be verified. */
   const copy = (chat: string, run: string, step: string) => host.read(account, JSON.stringify({ chat, run, step, backup: true }));
-  return { attach, enabled, proposal, located, copy, blocked };
+  return { attach, enabled, proposal, located, copy, blocked, retry: (refresh = false) => retry?.(refresh) };
 }
 
 export type Editor = ReturnType<typeof createEditor>;

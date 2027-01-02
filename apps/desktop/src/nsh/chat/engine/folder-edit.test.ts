@@ -46,12 +46,28 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
     expect(answers.at(-1)?.error).toBe(undefined);
   };
   await read();
+  expect(folders.selected(chat)[0]?.scope).toBe("create");
+  for (const stop of [true, false]) {
+    pending = edit();
+    const abort = new AbortController();
+    const work = folders.answer(chat, turn.id, abort.signal).catch(() => undefined);
+    for (let i = 0; i < 100 && !writing.questions().length; i++) await tick();
+    const question = writing.questions()[0];
+    if (!question) throw new Error("Missing Auto permission");
+    expect(question.upgrade).toBe("change");
+    if (stop) abort.abort(); else question.deny();
+    await work;
+    await folders.refresh();
+    expect(folders.selected(chat)[0]?.scope).toBe("create");
+    expect(fromUtf8(files["day.csv"])).toBe("one,two\n3,4");
+  }
   await writing.setMode(chat, "manual");
   pending = edit();
   const work = answer();
   for (let i = 0; i < 100 && !writing.questions().length; i++) await tick();
   const change = writing.questions()[0];
   if (!change) throw new Error("No Manual review");
+  expect(change.upgrade).toBe("change");
   expect(change.before).toBe("one");
   expect(change.after).toBe("two\u200b");
   // In its place, as whole lines.
@@ -72,12 +88,15 @@ test("only an enabled run can edit, Manual shows exact passages and Allow refuse
   }
   files["day.csv"] = utf8("one,other");
   await read();
+  await folders.refresh();
+  expect(folders.selected(chat)[0]?.scope).toBe("change");
   await writing.setMode(chat, "auto");
   pending = edit();
   await answer();
   expect(answers.at(-1)?.text).toBe("Changed.");
   const card = writing.card(chat, turn.id, { type: "tool", callId: pending.step, name: pending.name, input, state: "output-available" });
   if (!card) throw new Error("No card");
+  expect(await card.context?.()).toEqual({ line: 1, above: [], removed: ["one,other"], added: ["two\u200b,other"], below: [] });
   expect(fromUtf8(await card.open())).toBe("two\u200b,other");
   await folders.finish(turn.id);
 });
@@ -106,6 +125,8 @@ async function saved() {
   const service = fakeService({ chats: storage, answer: () => ({ text: "done" }) });
   const host = sampleFolders();
   const order: string[] = [];
+  let waiting = false;
+  let review = false;
   let receipt = "";
   let stop = "";
   let branch: string[] = [];
@@ -114,7 +135,17 @@ async function saved() {
   const original = host.control;
   host.control = async (account, request) => {
     const { action, phase, data } = JSON.parse(request);
-    if (action === "recovery") return JSON.stringify({ rewinds: receipt ? { chat: JSON.parse(receipt) } : {}, review: {} });
+    if (action === "recovery") return JSON.stringify({
+      rewinds: receipt ? { chat: JSON.parse(receipt) } : {},
+      waiting: waiting ? { chat: ["mine.md"] } : {},
+      review: review ? { chat: [{ path: "mine.md", run: "r", step: "s" }] } : {},
+    });
+    if (action === "dismissBackup") {
+      const { chat, run, step } = JSON.parse(request);
+      if (chat !== "chat" || run !== "r" || step !== "s") throw new Error("Different copy");
+      review = false;
+      return "null";
+    }
     if (action !== "rewind") return original(account, request);
     order.push(phase);
     if (phase === "prepare") {
@@ -133,7 +164,7 @@ async function saved() {
   };
   const open = async () => {
     const life = new AbortController();
-    const editor = createEditor("account", host, () => true);
+    const editor = createEditor("account", host, () => false);
     const writing = createWriter("account", host, () => true, undefined, editor);
     const folders = createFolders("account", host, service.transport, () => true, undefined, undefined, undefined, writing);
     const state = signal<ChatState | undefined>(undefined);
@@ -163,9 +194,9 @@ async function saved() {
       engine.dispose();
       await tick();
     };
-    return { chat, engine, box, controls, close };
+    return { chat, engine, box, controls, close, folders };
   };
-  return { open, order, service, branch: () => branch, crash: (at: string) => { stop = at; },
+  return { open, order, service, unplug: () => { waiting = true; }, reconnect: () => { waiting = false; review = true; }, branch: () => branch, crash: (at: string) => { stop = at; },
     changeBefore: () => { before = () => { revision++; }; }, changeAfter: () => { after = () => { revision++; }; } };
 }
 
@@ -242,5 +273,21 @@ test("one that was held up goes on when it is asked to, and what this computer c
   expect(controls.pending().size).toBe(0);
   expect(activePath(chat())).toEqual([]);
   expect(box.draft().text).toBe("first");
+  await close();
+});
+
+test("refresh retries waiting copies even with the switch off and dismisses only the chosen one", async () => {
+  const data = await saved();
+  data.unplug();
+  const { controls, folders, close } = await data.open();
+  expect(controls.waiting().get("chat")).toEqual(["mine.md"]);
+  data.reconnect();
+  await folders.refresh();
+  expect(controls.waiting().size).toBe(0);
+  expect(controls.review().get("chat")).toEqual([{ path: "mine.md", run: "r", step: "s" }]);
+  await expect(controls.dismiss("chat", "r", "wrong")).rejects.toThrow("Different copy");
+  expect(controls.review().size).toBe(1);
+  await controls.dismiss("chat", "r", "s");
+  expect(controls.review().size).toBe(0);
   await close();
 });

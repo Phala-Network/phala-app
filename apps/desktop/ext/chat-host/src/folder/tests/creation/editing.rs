@@ -296,7 +296,9 @@ fn preflight_skips_broken_chains_foreign_changes_and_replaced_files() {
         assert_eq!(found.as_array().unwrap().len(), 5);
         assert_eq!(store.preview("two", &[json!("r")]).unwrap(), json!([]));
         assert_eq!(fs::read(root.join("plan.md")).unwrap(), b"two");
-        assert!(store.backup("one", "r", "plan").is_err());
+        assert!(store.original("one", "r", "plan", false).is_err());
+        assert_eq!(store.original("one", "r", "plan", true).unwrap(), b"one");
+        assert!(store.original("two", "r", "plan", true).is_err());
         phase(store, "prepare");
         assert!(store
             .control(Action::Begin {
@@ -378,6 +380,7 @@ fn crash_and_resume() {
             false,
             &[
                 "backup",
+                "copies",
                 "edit-intent",
                 "compare",
                 "prefix",
@@ -492,15 +495,18 @@ fn crash_and_resume() {
                     _ => OLD,
                 };
                 assert_eq!(fs::read_to_string(&file).unwrap(), expected, "{stage}");
-                if stage == "backup" {
+                if matches!(stage, "backup" | "copies") {
                     assert!(answer.is_null());
                 } else {
                     assert_eq!(answer["error"].is_null(), expected == NEW, "{stage}");
                     if stage == "foreign" {
-                        assert_eq!(recovered["review"]["one"], json!(["a.md"]));
+                        assert_eq!(recovered["review"]["one"][0]["path"], "a.md");
                         assert!(answer["text"].as_str().unwrap().contains("Backup kept"));
-                        assert_eq!(store.backup("one", "r", "change").unwrap(), OLD.as_bytes());
-                        assert!(store.backup("two", "r", "change").is_err());
+                        assert_eq!(
+                            store.original("one", "r", "change", false).unwrap(),
+                            OLD.as_bytes()
+                        );
+                        assert!(store.original("two", "r", "change", false).is_err());
                     }
                     assert_eq!(change(&store, "r", "change", "a.md", OLD, NEW), answer);
                     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
@@ -546,3 +552,5 @@ fn ntfs_aliases_cannot_hide_an_instruction_file_or_its_parent() {
         assert_eq!(fs::read(&target).unwrap(), b"original");
     }
 }
+
+mod security;

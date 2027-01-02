@@ -102,6 +102,7 @@ fn a_replaced_parent_or_a_change_during_read_discards_the_result() {
             &mut handles,
             "a",
             Action::Allow {
+                scope: Scope::Read,
                 id,
                 chat: "one".into(),
             },
@@ -141,6 +142,7 @@ fn approval_is_local_to_this_chat_and_the_result_survives_restart_until_revocati
             &mut handles,
             "account",
             Action::Allow {
+                scope: Scope::Read,
                 id: id.clone(),
                 chat: "one".into(),
             },
@@ -208,7 +210,15 @@ fn a_renamed_folder_is_told_and_keeps_its_permission_when_picked_again() {
         let id = picked["id"].as_str().unwrap().to_owned();
         let chat = chat.to_owned();
         saved
-            .action(handles, "a", Action::Allow { id, chat })
+            .action(
+                handles,
+                "a",
+                Action::Allow {
+                    scope: Scope::Read,
+                    id,
+                    chat,
+                },
+            )
             .unwrap();
         access::display(saved.grants.clone(), true)
     };
@@ -244,6 +254,7 @@ fn expiry_rewrites_the_sealed_journal_and_sign_out_forgets_the_account() {
             &mut handles,
             "a",
             Action::Allow {
+                scope: Scope::Read,
                 id,
                 chat: "one".into(),
             },
@@ -314,6 +325,7 @@ fn a_stuck_read_holds_neither_permissions_nor_other_files_and_is_rechecked() {
     let id = picked["id"].as_str().unwrap().to_owned();
     store
         .control(Action::Allow {
+            scope: Scope::Read,
             id: id.clone(),
             chat: "one".into(),
         })
@@ -411,6 +423,7 @@ fn a_lost_key_blocks_only_attached_chats_until_an_explicit_reset() {
     let id = picked["id"].as_str().unwrap().to_owned();
     store
         .control(Action::Allow {
+            scope: Scope::Read,
             id,
             chat: "bound".into(),
         })
@@ -469,6 +482,7 @@ fn changed_device_needs_a_new_pick_and_never_transfers_an_existing_run() {
         let id = picked["id"].as_str().unwrap().to_owned();
         store
             .control(Action::Allow {
+                scope: Scope::Read,
                 id: id.clone(),
                 chat: "one".into(),
             })
@@ -549,6 +563,7 @@ fn begin_preserves_the_ordered_folders_at_send_and_cannot_broaden_on_retry() {
         let id = picked["id"].as_str().unwrap().to_owned();
         store
             .control(Action::Allow {
+                scope: Scope::Read,
                 id: id.clone(),
                 chat: chat.into(),
             })

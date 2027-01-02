@@ -37,8 +37,19 @@ fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    #[default]
+    Read,
+    Create,
+    Change,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Grant {
+    #[serde(default)]
+    scope: Scope,
     id: String,
     path: PathBuf,
     name: String,
@@ -49,6 +60,9 @@ struct Grant {
 #[derive(Default, Serialize, Deserialize)]
 struct Permissions {
     grants: Vec<Grant>,
+    // A batch 2 reader requires "runs". Refuse downgrade even when no
+    // snapshots remain, so it cannot strip the entry kind or grant scope.
+    #[serde(rename = "sessions", alias = "runs")]
     runs: HashMap<String, Run>,
     #[serde(default)]
     journal: journal::Journal,
@@ -83,7 +97,17 @@ enum Action {
     Folders {
         chat: Option<String>,
     },
+    #[cfg(feature = "folder-create")]
+    Upgrade {
+        run: String,
+        folder: usize,
+        id: String,
+        scope: Scope,
+        until: u64,
+    },
     Allow {
+        #[serde(default)]
+        scope: Scope,
         id: String,
         chat: String,
     },
@@ -147,6 +171,12 @@ enum Action {
     #[cfg(feature = "folder-edit")]
     Recovery,
     #[cfg(feature = "folder-edit")]
+    DismissBackup {
+        chat: String,
+        run: String,
+        step: String,
+    },
+    #[cfg(feature = "folder-edit")]
     Preview {
         chat: String,
         runs: Vec<Value>,
@@ -201,6 +231,7 @@ impl Grant {
         }
         let root = Root::open(&path)?;
         let grant = Grant {
+            scope: Scope::Read,
             id: Uuid::new_v4().to_string(),
             identity: root.id.clone(),
             path,
@@ -234,7 +265,11 @@ impl Handles {
 
 impl Permissions {
     fn load(values: &SealedValues, place: &str) -> io::Result<Self> {
-        Self::opened(values, place, values.open(place)?)
+        Self::opened(
+            values,
+            place,
+            values.open_selected(place, Some("permissions"))?,
+        )
     }
 
     fn opened(values: &SealedValues, place: &str, opened: Opened) -> io::Result<Self> {
@@ -248,7 +283,27 @@ impl Permissions {
         items.retain(|(key, _)| !key.starts_with("attached."));
         let mut saved = match items.as_slice() {
             [] => Self::default(),
-            [(key, text)] if key == "permissions" => serde_json::from_str(text)?,
+            [(key, text)] if key == "permissions" => {
+                let mut data: Value = serde_json::from_str(text)?;
+                // Batch 2 creations always journaled a staging name. Never
+                // classify a legacy edit (bare UUID) as a creation.
+                if data.get("runs").is_some() {
+                    if let Some(entries) = data
+                        .pointer_mut("/journal/entries")
+                        .and_then(Value::as_array_mut)
+                    {
+                        for e in entries {
+                            if e.get("change").is_some()
+                                || !e["temporary"].as_str().is_some_and(|t| t.ends_with(".tmp"))
+                            {
+                                return Err(denied());
+                            }
+                            e["kind"] = json!("made");
+                        }
+                    }
+                }
+                serde_json::from_value(data)?
+            }
             _ => return Err(denied()),
         };
         let before = saved.runs.len();
@@ -256,9 +311,34 @@ impl Permissions {
         let expired = saved.runs.len() != before;
         let expired = saved.journal.prune(SystemTime::now()) || expired;
         if expired {
-            values.set(place, "permissions", &serde_json::to_string(&saved)?)?;
+            saved.save(values, place)?;
         }
         Ok(saved)
+    }
+
+    fn save(&self, values: &SealedValues, place: &str) -> io::Result<()> {
+        values.set(place, "permissions", &serde_json::to_string(self)?)?;
+        self.cleanup(values, place)
+    }
+
+    fn cleanup(&self, values: &SealedValues, place: &str) -> io::Result<()> {
+        let markers = self
+            .grants
+            .iter()
+            .flat_map(|g| &g.chats)
+            .map(|id| format!("attached.{id}"));
+        let copies = self
+            .journal
+            .entries
+            .iter()
+            .filter(|e| e.size > 0)
+            .flat_map(|e| e.keys());
+        values.discard_unreferenced(
+            place,
+            std::iter::once("permissions".into())
+                .chain(markers)
+                .chain(copies),
+        )
     }
 
     fn selected(&self, chat: &str) -> Vec<&Grant> {
@@ -320,6 +400,18 @@ impl Permissions {
             | Action::Rewind { .. }
             | Action::Recovery
             | Action::Preview { .. } => return Err(denied()),
+            #[cfg(feature = "folder-edit")]
+            Action::DismissBackup { chat, run, step } => {
+                let e = self
+                    .journal
+                    .entries
+                    .iter_mut()
+                    .find(|e| e.chat == chat && e.run == run && e.step == step && e.uncertain)
+                    .ok_or_else(denied)?;
+                e.uncertain = false;
+                e.undone = true;
+                e.size = 0;
+            }
             Action::Clear | Action::StartOver => return Err(denied()),
             Action::Folders { .. } | Action::List { .. } => return Err(denied()),
             Action::Dismiss { id } => {
@@ -327,9 +419,34 @@ impl Permissions {
                     handles.chosen.remove(account);
                 }
             }
-            Action::Allow { id, chat } => {
+            #[cfg(feature = "folder-create")]
+            Action::Upgrade {
+                run,
+                folder,
+                id,
+                scope,
+                until,
+            } => {
+                if self.grant(&run, folder, until)?.id != id
+                    || !self.runs[&run].create
+                    || (scope == Scope::Change && !self.runs[&run].edit)
+                {
+                    return Err(denied());
+                }
+                let grant = self
+                    .grants
+                    .iter_mut()
+                    .find(|g| g.id == id)
+                    .ok_or_else(denied)?;
+                grant.scope = grant.scope.max(scope);
+            }
+            Action::Allow { id, chat, scope } => {
                 let mut grant = handles.chosen.remove(account).ok_or_else(denied)?;
-                if grant.id != id {
+                grant.scope = scope;
+                if grant.id != id
+                    || (scope >= Scope::Create && !cfg!(feature = "folder-create"))
+                    || (scope == Scope::Change && !cfg!(feature = "folder-edit"))
+                {
                     return Err(denied());
                 }
                 // A different directory at a known path needs a new permission.
@@ -356,6 +473,7 @@ impl Permissions {
                     .find(|g| g.identity == grant.identity)
                 {
                     // The same folder, picked again after it was moved or renamed.
+                    previous.scope = scope;
                     previous.path = grant.path;
                     previous.name = grant.name;
                     if !previous.chats.contains(&chat) {
@@ -619,14 +737,17 @@ impl ChatFolders {
                     #[cfg(feature = "folder-edit")]
                     #[serde(default)]
                     backup: bool,
+                    #[cfg(feature = "folder-edit")]
+                    #[serde(default)]
+                    context: bool,
                 }
                 if let Ok(card) = serde_json::from_str::<Card>(&request) {
                     let Card {
                         chat, run, step, ..
                     } = card;
                     #[cfg(feature = "folder-edit")]
-                    if card.backup {
-                        return Store::new(&account)?.backup(&chat, &run, &step);
+                    if card.backup || card.context {
+                        return Store::new(&account)?.original(&chat, &run, &step, card.context);
                     }
                     return bounded(move || Store::new(&account)?.card(&chat, &run, &step));
                 }

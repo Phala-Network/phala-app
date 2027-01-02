@@ -7,7 +7,7 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
   "agenda.md": utf8("Thursday, 10 am — workshop"),
   "schedule.csv": utf8("room,seats\nStudio,12"),
 }, names = ["Workshop"], gone: () => readonly string[] = () => [], blocked?: "noKeyStore" | "lostKey"): NativeFolders {
-  const all = names.map((name) => ({ id: name.toLowerCase(), name, path: `/Samples/${name}`, chats: new Set<string>(), trusted: false }));
+  const all = names.map((name) => ({ id: name.toLowerCase(), name, path: `/Samples/${name}`, chats: new Set<string>(), trusted: false, scope: "read" }));
   const find = (id: string) => {
     const folder = all.find((one) => one.id === id);
     if (!folder) throw new Error("Unknown");
@@ -30,12 +30,15 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return JSON.stringify({ id, name, path });
     },
     async control(_account, request) {
-      const { action, id, chats, chat, run, step, result, search, version, folders, create, edit, input, manual } = JSON.parse(request);
+      const { action, id, chats, chat, run, step, result, search, version, folders, create, edit, input, manual, scope } = JSON.parse(request);
       switch (action) {
         case "clear": modes.clear(); created.clear(); lastManual = false; runs.clear(); for (const one of all) { one.trusted = false; one.chats.clear(); } break;
         case "startOver": blocked = undefined; break;
-        case "folders": return blocked ? JSON.stringify({ blocked, attached: false }) : JSON.stringify(all.filter(({ trusted }) => trusted).map((one) => ({ id: one.id, name: one.name, path: one.path, chats: [...one.chats], available: !isGone(one) })));
+        case "folders": return blocked ? JSON.stringify({ blocked, attached: false }) : JSON.stringify(all.filter(({ trusted }) => trusted).map((one) => ({ id: one.id, name: one.name, path: one.path, scope: one.scope, chats: [...one.chats], available: !isGone(one) })));
+        case "upgrade": find(id).scope = scope; break;
         case "allow":
+          find(id).scope = scope ?? "read";
+        // falls through
         case "add":
           if (isGone(find(id))) throw new Error("Gone");
           find(id).trusted = true;
@@ -140,9 +143,10 @@ export function sampleFolders(files: Record<string, Uint8Array> = {
       return "null";
     },
     async read(_account, request) {
-      const { path, step, backup } = JSON.parse(request);
+      const { path, step, backup, context } = JSON.parse(request);
       const done = created.get(step);
-      if (backup) {
+      if (backup || context) {
+        if (step === "sample-edited") return utf8("Thursday, 10 am — workshop");
         if (done?.before === undefined) throw new Error("Missing");
         return utf8(done.before);
       }

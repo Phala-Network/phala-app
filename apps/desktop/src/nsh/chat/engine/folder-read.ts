@@ -17,7 +17,7 @@ export interface NativeFolders {
   read(account: string, request: string): Promise<Uint8Array>;
 }
 
-interface Chosen { id: string; name: string; path: string }
+export interface Chosen { scope: "read" | "create" | "change"; id: string; name: string; path: string }
 export interface Trusted extends Chosen {
   chats: string[];
   /** False once it was moved, renamed or deleted. */
@@ -76,7 +76,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     if (!chat) trusted.set(reply);
     return reply.some((g) => chat && g.chats.includes(chat));
   };
-  const refresh = async () => { await list(); };
+  const refresh = async () => {
+    await list();
+    if (!blocked()) await writing?.editor?.retry();
+  };
   cleanup?.add(async (chats) => {
     for (const chat of chats) clear(undefined, undefined, chat);
     await control("gone", { chats });
@@ -90,13 +93,13 @@ export function createFolders(account: string, host: NativeFolders, transport: C
     await refresh();
   };
   const selected = (chat: string) => trusted().filter((g) => g.chats.includes(chat));
-  const change = async (action: string, id: string, chat?: string) => {
+  const change = async (action: string, id: string, chat?: string, scope?: Chosen["scope"]) => {
     if (action === "remove") {
       const before = [...active.keys()];
       clear(undefined, id, chat);
       cut.update((all) => [...all, ...before.filter((run) => !active.has(run))]);
     }
-    await control(action, { id, chat });
+    await control(action, { id, chat, scope });
     await refresh();
   };
   const add = async (chat: string, id: string) => {
@@ -111,9 +114,10 @@ export function createFolders(account: string, host: NativeFolders, transport: C
       await refresh();
       const known = trusted().find((g) => g.path === picked.path && g.available);
       if (known) return await add(chat, known.id);
-      if (await allow(picked) && enabled() && !lifetime?.aborted) {
+      const scope = allow === permission || !writing?.enabled() ? "read" : writing.editor?.enabled() ? "change" : "create";
+      if (await allow({ ...picked, scope }) && enabled() && !lifetime?.aborted) {
         for (const stale of trusted()) if (stale.path === picked.path) clear(undefined, stale.id);
-        await change("allow", picked.id, chat);
+        await change("allow", picked.id, chat, scope);
       }
     } finally {
       await control("dismiss", { id: picked.id });

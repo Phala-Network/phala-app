@@ -3,7 +3,7 @@
 import { signal } from "nsh";
 import { utf8 } from "../service/bytes";
 import type { Change, Editor } from "./folder-edit";
-import type { FolderCleanup, NativeFolders } from "./folder-read";
+import type { FolderCleanup, NativeFolders, Trusted } from "./folder-read";
 import { hiddenIn } from "./hidden";
 import { ChatError, type AssistantMessage, type FolderResult, type FolderStep, type ToolPart } from "./types";
 
@@ -25,6 +25,7 @@ export interface Document {
   cellInvisible?: number[][][];
 }
 export interface Question extends Document {
+  upgrade?: "change" | "create";
   chat: string;
   run: string;
   step: string;
@@ -116,18 +117,23 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
     };
     const selected = await setMode(chat);
     check();
-    const approved = selected === "manual";
+    const list = await control<Trusted[]>("folders", { chat });
+    check();
+    const current = Array.isArray(list) && list.find((g) => g.id === grant && g.chats.includes(chat));
+    if (!current) throw new ChatError("folderUnavailable", "Folder permission unavailable.");
+    const upgrade = current.scope === "change" || (!edit && current.scope === "create") ? undefined : edit ? "change" : "create";
+    const approved = selected === "manual" || Boolean(upgrade);
     if (approved) {
       const shown: Document = { ...doc };
       if (edit) {
-        shown.change = await host.read(account, JSON.stringify({ run, folder: doc.folder, path: doc.path, until })).then((bytes) => editor?.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" })).catch(() => undefined);
+        shown.change = await host.read(account, JSON.stringify({ run, folder: doc.folder, path: doc.path, until }))
+          .then((bytes) => editor?.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" })).catch(() => undefined);
         check();
-        // Without permission the host only says why it cannot be done. Nobody is asked about that.
-        if (!shown.change) return control<FolderResult>("edit", { run, step, input, until, approved: false }).catch((): FolderResult => ({ step, text: "File or permission changed. Read again.", error: "refused" }));
+        if (!shown.change) return { step, text: "Cannot locate this passage. Read again.", error: "refused" } satisfies FolderResult;
       }
       let decide = (_answer: boolean) => {};
       const choice = new Promise<boolean>((resolve) => { decide = resolve; });
-      const question = { ...shown, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
+      const question: Question = { ...shown, upgrade, chat, run, grant, step, allow: () => decide(true), deny: () => decide(false) };
       questions.update((all) => [...all, question]);
       signal.addEventListener("abort", question.deny);
       try {
@@ -147,7 +153,13 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
       }
     }
     check();
-    return control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
+    if (upgrade) {
+      await control("upgrade", { run, folder: doc.folder, id: grant, scope: upgrade, until });
+      check();
+    }
+    const result = await control<FolderResult>(edit ? "edit" : "create", { run, step, input, until, approved });
+    if (edit && result.error) await editor?.retry(true);
+    return result;
   };
 
   // An ended run no longer accepts POSTs. Restore its tool part from this
@@ -163,9 +175,13 @@ export function createWriter(account: string, host: NativeFolders, enabled: () =
 
   const card = (chat: string, run: string, part: ToolPart) => {
     if (part.state !== "output-available" || part.error) return;
-    const doc = part.name === "folder_edit" ? editor?.proposal(part.input) : part.name === "folder_create" ? document(part.input) : undefined;
+    const doc: Document | undefined = part.name === "folder_edit" ? editor?.proposal(part.input) : part.name === "folder_create" ? document(part.input) : undefined;
     if (!doc) return;
-    return { ...doc, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
+    const context = part.name === "folder_edit" && editor ? async () => {
+      const bytes = await host.read(account, JSON.stringify({ chat, run, step: part.callId, context: true }));
+      return editor.located(bytes, { before: doc.before ?? "", after: doc.after ?? "" });
+    } : undefined;
+    return { ...doc, context, step: part.callId, open: () => host.read(account, JSON.stringify({ chat, run, step: part.callId })) };
   };
   return { editor, enabled, mode, setMode, questions, card, answer, outcome, recover };
 }

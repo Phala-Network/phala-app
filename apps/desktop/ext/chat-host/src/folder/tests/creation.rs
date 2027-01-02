@@ -16,6 +16,11 @@ fn begin(store: &Store, root: &Path, chat: &str, run: &str) {
     let id = picked["id"].as_str().unwrap().to_owned();
     store
         .control(Action::Allow {
+            scope: if cfg!(feature = "folder-edit") {
+                Scope::Change
+            } else {
+                Scope::Create
+            },
             id,
             chat: chat.into(),
         })
@@ -656,7 +661,9 @@ fn revocation_during_staging_reports_the_interruption_and_forgets_the_file() {
                 .unwrap();
             let bytes = b"a whole document";
             let mut entry = journal::Entry {
-                change: None,
+                kind: journal::Kind::Made,
+                size: 0,
+                previous: String::new(),
                 undone: false,
                 uncertain: false,
                 at: SystemTime::now(),

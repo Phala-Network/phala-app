@@ -24,6 +24,13 @@ pub(super) struct Rewind {
     pub skipped: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Kind {
+    Made,
+    Changed,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Entry {
     pub(super) at: SystemTime,
@@ -35,13 +42,26 @@ pub(super) struct Entry {
     pub(super) hash: String,
     pub(super) temporary: String,
     pub(super) identity: Option<Identity>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) change: Option<[String; 2]>,
+    pub kind: Kind,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub previous: String,
     #[serde(default)]
     pub(super) undone: bool,
     #[serde(default)]
     pub(super) uncertain: bool,
     pub(super) result: Option<Value>,
+}
+
+impl Entry {
+    fn protected(&self) -> bool {
+        self.kind == Kind::Changed && (self.result.is_none() || self.uncertain)
+    }
+
+    pub fn keys(&self) -> [String; 2] {
+        ["before", "after"].map(|part| format!("copy.{}.{part}", self.temporary))
+    }
 }
 
 // A revoked grant can no longer be used to verify an interrupted step.
@@ -56,10 +76,24 @@ struct Late {
 }
 
 impl Journal {
+    #[cfg(feature = "folder-edit")]
+    pub fn reserved(&self, id: &Option<Identity>, own: Option<&str>) -> bool {
+        self.entries.iter().any(|e| {
+            &e.identity == id
+                && (e.uncertain
+                    || e.result.is_none()
+                    || self.rewinds.get(&e.chat).is_some_and(|r| {
+                        r.started
+                            && r.remaining.last() == Some(&e.temporary)
+                            && own != Some(&e.temporary)
+                    }))
+        })
+    }
+
     pub fn next_delivery_expiry(&self) -> Option<SystemTime> {
         let mut latest = HashMap::new();
         for entry in &self.entries {
-            if !self.rewinds.contains_key(&entry.chat) {
+            if !self.rewinds.contains_key(&entry.chat) && !entry.protected() {
                 latest.insert(&entry.chat, entry.at + Duration::from_secs(30 * 86400));
             }
         }
@@ -78,25 +112,38 @@ impl Journal {
             .entries
             .iter()
             .filter(|entry| {
-                now.duration_since(entry.at).unwrap_or_default() < Duration::from_secs(30 * 86400)
+                !entry.protected()
+                    && now.duration_since(entry.at).unwrap_or_default()
+                        < Duration::from_secs(30 * 86400)
             })
             .map(|entry| entry.chat.clone())
             .collect();
-        self.entries
-            .retain(|e| active.contains(&e.chat) || self.rewinds.contains_key(&e.chat));
+        self.entries.retain(|e| {
+            e.protected() || active.contains(&e.chat) || self.rewinds.contains_key(&e.chat)
+        });
         self.entries.len() + self.late.len() != before
     }
 
     pub fn detach(&mut self, id: &str, chat: Option<&str>, runs: &HashMap<String, Run>) {
         let mut last = HashMap::new();
-        self.entries.retain(|e| {
+        self.entries.retain_mut(|e| {
             if e.grant != id || chat.is_some_and(|c| c != e.chat) {
                 return true;
             }
             if let Some(r) = self.rewinds.get_mut(&e.chat) {
+                if e.kind == Kind::Changed && r.started && r.remaining.last() == Some(&e.temporary)
+                {
+                    r.started = false;
+                    e.uncertain = true;
+                }
                 if r.remaining.contains(&e.temporary) && !r.skipped.contains(&e.path) {
                     r.skipped.push(e.path.clone());
                 }
+            }
+            if e.protected() {
+                e.uncertain = true;
+                e.result.get_or_insert_with(|| unverified(&e.step));
+                return true;
             }
             if e.result.is_none() || runs.contains_key(&e.run) {
                 last.insert(
